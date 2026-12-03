@@ -276,7 +276,7 @@ protected:
 public:
   // Public overload for the driven solver only, that takes in an excitation index and
   // sets the correct sub_folder_name path for the primary function above.
-  void InitializeParaviewDataCollection(int ex_idx)
+  void InitializeParaviewDataCollectionForExcitation(int ex_idx)
     requires(solver_t == ProblemType::DRIVEN);
 
   // Whether this solve requests any field output. Drivers use this to release solver
@@ -560,10 +560,14 @@ public:
                                            double error_bkwd, int num_conv)
     requires(solver_t == ProblemType::EIGENMODE);
 
-  double MeasureAndPrintAll(int step, const Vector &v, const Vector &e, int idx)
+  // These two overloads had identical parameter types, distinguished only by their
+  // requires clause.  MSVC name mangling omits constraints, so both definitions share
+  // one mangled name; clang merges the COMDATs silently at -O and errors out at -O0
+  // ("/Od /Zi").  Distinct names fix the latent ODR violation for both opt levels.
+  double MeasureAndPrintElectrostatic(int step, const Vector &v, const Vector &e, int idx)
     requires(solver_t == ProblemType::ELECTROSTATIC);
 
-  double MeasureAndPrintAll(int step, const Vector &a, const Vector &b, int idx)
+  double MeasureAndPrintMagnetostatic(int step, const Vector &a, const Vector &b, int idx)
     requires(solver_t == ProblemType::MAGNETOSTATIC);
 
   double MeasureAndPrintAll(int step, const Vector &e, const Vector &b, double time,

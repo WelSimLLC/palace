@@ -1564,8 +1564,8 @@ void PostOperatorCSV<solver_t>::InitializePortZ(const SpaceOperator &fem_op)
   {
     if (data.HasVoltageCoords())
     {
-      t.insert(format("re_z_pv_{}", idx), format("Re{{Z_PV[{}]}} (Ohm)", idx), -1);
-      t.insert(format("im_z_pv_{}", idx), format("Im{{Z_PV[{}]}} (Ohm)", idx), -1);
+      t.insert(fmt::format("re_z_pv_{}", idx), fmt::format("Re{{Z_PV[{}]}} (Ohm)", idx), -1);
+      t.insert(fmt::format("im_z_pv_{}", idx), fmt::format("Im{{Z_PV[{}]}} (Ohm)", idx), -1);
     }
   }
 
@@ -1574,15 +1574,15 @@ void PostOperatorCSV<solver_t>::InitializePortZ(const SpaceOperator &fem_op)
   // port, after standing-wave transformation by the rest of the structure).
   for (const auto ex_idx : ex_idx_v_all)
   {
-    std::string ex_label = HasSingleExIdx() ? "" : format("[{}]", ex_idx);
+    std::string ex_label = HasSingleExIdx() ? "" : fmt::format("[{}]", ex_idx);
     for (const auto &[idx, data] : fem_op.GetWavePortOp())
     {
       if (data.HasVoltageCoords())
       {
-        t.insert(format("re_z_{}_{}", idx, ex_idx),
-                 format("Re{{Z[{}]{}}} (Ohm)", idx, ex_label), ex_idx);
-        t.insert(format("im_z_{}_{}", idx, ex_idx),
-                 format("Im{{Z[{}]{}}} (Ohm)", idx, ex_label), ex_idx);
+        t.insert(fmt::format("re_z_{}_{}", idx, ex_idx),
+                 fmt::format("Re{{Z[{}]{}}} (Ohm)", idx, ex_label), ex_idx);
+        t.insert(fmt::format("im_z_{}_{}", idx, ex_idx),
+                 fmt::format("Im{{Z[{}]{}}} (Ohm)", idx, ex_label), ex_idx);
       }
     }
   }
@@ -1642,12 +1642,12 @@ void PostOperatorCSV<solver_t>::InitializeFloquetPortS(const SpaceOperator &fem_
         {
           auto pol = circular_output ? (is_te ? "RHC" : "LHC") : (is_te ? "TE" : "TM");
           t.insert(
-              format("abs_P{}_{}_{}_{}_exc{}", port_idx, order.m, order.n, pol, ex_idx),
-              format("|S[P{}({};{}){}][{}]| (dB)", port_idx, order.m, order.n, pol, ex_idx),
+              fmt::format("abs_P{}_{}_{}_{}_exc{}", port_idx, order.m, order.n, pol, ex_idx),
+              fmt::format("|S[P{}({};{}){}][{}]| (dB)", port_idx, order.m, order.n, pol, ex_idx),
               ex_idx);
           t.insert(
-              format("arg_P{}_{}_{}_{}_exc{}", port_idx, order.m, order.n, pol, ex_idx),
-              format("arg(S[P{}({};{}){}][{}]) (deg.)", port_idx, order.m, order.n, pol,
+              fmt::format("arg_P{}_{}_{}_{}_exc{}", port_idx, order.m, order.n, pol, ex_idx),
+              fmt::format("arg(S[P{}({};{}){}][{}]) (deg.)", port_idx, order.m, order.n, pol,
                      ex_idx),
               ex_idx);
         }
@@ -1670,17 +1670,17 @@ void PostOperatorCSV<solver_t>::PrintPortZ()
   for (const auto &[idx, data] : measurement_cache.wave_port_vi)
   {
     // Only write Z for ports that have voltage coordinates (columns in the table).
-    if (!port_Z->table.has(format("re_z_{}_{}", idx, m_ex_idx)))
+    if (!port_Z->table.has(fmt::format("re_z_{}_{}", idx, m_ex_idx)))
     {
       continue;
     }
 
     // Mode characteristic impedance Z_PV[i] (excitation-independent, written only
     // once on the first excitation per frequency to avoid duplicate rows).
-    if (m_ex_idx == ex_idx_v_all.front() && port_Z->table.has(format("re_z_pv_{}", idx)))
+    if (m_ex_idx == ex_idx_v_all.front() && port_Z->table.has(fmt::format("re_z_pv_{}", idx)))
     {
-      port_Z->table[format("re_z_pv_{}", idx)] << data.Z_PV.real();
-      port_Z->table[format("im_z_pv_{}", idx)] << data.Z_PV.imag();
+      port_Z->table[fmt::format("re_z_pv_{}", idx)] << data.Z_PV.real();
+      port_Z->table[fmt::format("im_z_pv_{}", idx)] << data.Z_PV.imag();
     }
 
     // Per-excitation total-field impedance Z[i][j] = V / I. GetPower returns the
@@ -1691,13 +1691,13 @@ void PostOperatorCSV<solver_t>::PrintPortZ()
     if (std::abs(data.P) > 0.0)
     {
       auto Z = std::norm(data.V) / (2.0 * std::conj(data.P));
-      port_Z->table[format("re_z_{}_{}", idx, m_ex_idx)] << Z.real();
-      port_Z->table[format("im_z_{}_{}", idx, m_ex_idx)] << Z.imag();
+      port_Z->table[fmt::format("re_z_{}_{}", idx, m_ex_idx)] << Z.real();
+      port_Z->table[fmt::format("im_z_{}_{}", idx, m_ex_idx)] << Z.imag();
     }
     else
     {
-      port_Z->table[format("re_z_{}_{}", idx, m_ex_idx)] << 0.0;
-      port_Z->table[format("im_z_{}_{}", idx, m_ex_idx)] << 0.0;
+      port_Z->table[fmt::format("re_z_{}_{}", idx, m_ex_idx)] << 0.0;
+      port_Z->table[fmt::format("im_z_{}_{}", idx, m_ex_idx)] << 0.0;
     }
   }
   WriteTable(*port_Z);
@@ -1720,8 +1720,8 @@ void PostOperatorCSV<solver_t>::PrintFloquetPortS()
       auto [m, n, is_te] = key;
       auto pol = measurement_cache.floquet_circular_output ? (is_te ? "RHC" : "LHC")
                                                            : (is_te ? "TE" : "TM");
-      auto abs_key = format("abs_P{}_{}_{}_{}_exc{}", port_idx, m, n, pol, m_ex_idx);
-      auto arg_key = format("arg_P{}_{}_{}_{}_exc{}", port_idx, m, n, pol, m_ex_idx);
+      auto abs_key = fmt::format("abs_P{}_{}_{}_{}_exc{}", port_idx, m, n, pol, m_ex_idx);
+      auto arg_key = fmt::format("arg_P{}_{}_{}_{}_exc{}", port_idx, m, n, pol, m_ex_idx);
       floquet_port_S->table[abs_key] << Measurement::Magnitude(S);
       floquet_port_S->table[arg_key] << Measurement::Phase(S);
     }

@@ -431,7 +431,7 @@ fs::path PostOperator<solver_t>::ExcitationSubFolder(int ex_idx) const
 }
 
 template <ProblemType solver_t>
-void PostOperator<solver_t>::InitializeParaviewDataCollection(int ex_idx)
+void PostOperator<solver_t>::InitializeParaviewDataCollectionForExcitation(int ex_idx)
   requires(solver_t == ProblemType::DRIVEN)
 {
   InitializeParaviewDataCollection(ExcitationSubFolder(ex_idx));
@@ -893,8 +893,11 @@ void PostOperator<solver_t>::InitializeParaviewDataCollection(
     paraview_dir_b /= sub_folder_name;
   }
   // Set up postprocessing for output to disk.
-  paraview = {paraview_dir_v, &fem_op->GetNDSpace().GetParMesh()};
-  paraview_bdr = {paraview_dir_b, &fem_op->GetNDSpace().GetParMesh()};
+  // N.B. emplace(...): std::optional's operator= cannot take a braced-init-list
+  // (clang rejects), and a temporary would require a move ctor that
+  // mfem::DataCollection derivatives do not provide.
+  paraview.emplace(paraview_dir_v, &fem_op->GetNDSpace().GetParMesh());
+  paraview_bdr.emplace(paraview_dir_b, &fem_op->GetNDSpace().GetParMesh());
 
   const mfem::VTKFormat format = mfem::VTKFormat::BINARY32;
   const bool use_ho = true;
@@ -2137,12 +2140,11 @@ void PostOperator<solver_t>::MeasureLumpedPortsEig() const
       // from which the mode coupling quality factor is computed as:
       //                         Q_mj = Re{ω_m} / |κ_mj|.
       // P_mj = 1/2 ∫ |E_t|² / R_s dS is the boundary term of the damping matrix, so for
-      // active ports with R_j > 0, ∑_j |κ_mj| = 2 Im{ω_m} to round-off when the ports are
-      // the only loss, with Im{ω_m} from the energy balance of the eigenvector. The voltage
-      // estimate 1/2 R_j |I_mj|² = |V_mj|² / (2 R_j) is smaller when the port field does
-      // not match the uniform or coaxial port mode, and zero when the mode voltage cancels.
-      // Inactive ports are not in the damping matrix and report the loss which the port
-      // termination would add.
+      // active ports with R_j > 0, ∑_j |κ_mj| = 2 Im{ω_m} when the ports are the only
+      // loss. The voltage estimate 1/2 R_j |I_mj|² = |V_mj|² / (2 R_j) is smaller when the
+      // port field does not match the uniform or coaxial port mode, and zero when the mode
+      // voltage cancels. Inactive ports are not in the damping matrix and report the loss
+      // which the port termination would add.
       if (std::abs(data.R) > 0.0)
       {
         std::complex<double> I_mj = vi.I_RLC[0];
@@ -2340,7 +2342,7 @@ void PostOperator<solver_t>::MeasureSParameter() const
       vi.S *= src_deembed;
 
       Mpi::Print(" {0} = {1:+.3e}{2:+.3e}i, |{0}| = {3:+.3e}, arg({0}) = {4:+.3e}\n",
-                 format("S[{}][{}]", idx, drive_port_idx), vi.S.real(), vi.S.imag(),
+                 fmt::format("S[{}][{}]", idx, drive_port_idx), vi.S.real(), vi.S.imag(),
                  Measurement::Magnitude(vi.S), Measurement::Phase(vi.S));
     }
 
@@ -2358,7 +2360,7 @@ void PostOperator<solver_t>::MeasureSParameter() const
       vi.S *= std::exp(1i * data.kn0 * data.d_offset);
 
       Mpi::Print(" {0} = {1:+.3e}{2:+.3e}i, |{0}| = {3:+.3e}, arg({0}) = {4:+.3e}\n",
-                 format("S[{}][{}]", idx, drive_port_idx), vi.S.real(), vi.S.imag(),
+                 fmt::format("S[{}][{}]", idx, drive_port_idx), vi.S.real(), vi.S.imag(),
                  Measurement::Magnitude(vi.S), Measurement::Phase(vi.S));
     }
 
@@ -2374,7 +2376,7 @@ void PostOperator<solver_t>::MeasureSParameter() const
         auto pol = measurement_cache.floquet_circular_output ? (is_te ? "RHC" : "LHC")
                                                              : (is_te ? "TE" : "TM");
         Mpi::Print(" {0} = {1:+.3e}{2:+.3e}i, |{0}| = {3:+.3e}, arg({0}) = {4:+.3e}\n",
-                   format("S[P{}({},{}){}][{}]", port_idx, m, n, pol, drive_port_idx),
+                   fmt::format("S[P{}({},{}){}][{}]", port_idx, m, n, pol, drive_port_idx),
                    S.real(), S.imag(), Measurement::Magnitude(S), Measurement::Phase(S));
       }
     }
@@ -3005,7 +3007,7 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
 }
 
 template <ProblemType solver_t>
-double PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &v,
+double PostOperator<solver_t>::MeasureAndPrintElectrostatic(int step, const Vector &v,
                                                   const Vector &e, int idx)
   requires(solver_t == ProblemType::ELECTROSTATIC)
 {
@@ -3033,7 +3035,7 @@ double PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &v,
   return measurement_cache.TotalFieldEnergy().value();
 }
 template <ProblemType solver_t>
-double PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &a,
+double PostOperator<solver_t>::MeasureAndPrintMagnetostatic(int step, const Vector &a,
                                                   const Vector &b, int idx)
   requires(solver_t == ProblemType::MAGNETOSTATIC)
 {

@@ -59,8 +59,11 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   auto t0 = Timer::Now();
   for (const auto &[idx, data] : laplace_op.GetSources())
   {
-    Mpi::Print("\nIt {:d}/{:d}: Index = {:d} (elapsed time = {:.2e} s)\n", step + 1, n_step,
-               idx, Timer::Duration(Timer::Now() - t0).count());
+    Mpi::Print(
+        "\nIt {:d}/{:d}: Index = {:d}, Voltage = {:.3e} V (elapsed time = {:.2e} s)\n",
+        step + 1, n_step, idx,
+        iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(data.voltage),
+        Timer::Duration(Timer::Now() - t0).count());
 
     // Form and solve the linear system for a prescribed nonzero voltage on the specified
     // terminal.
@@ -79,7 +82,7 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     Grad.AddMult(V[step], E, -1.0);
 
     // Measurement and printing.
-    auto total_domain_energy = post_op.MeasureAndPrintAll(step, V[step], E, idx);
+    auto total_domain_energy = post_op.MeasureAndPrintElectrostatic(step, V[step], E, idx);
 
     // Calculate and record the error indicators.
     Mpi::Print(" Updating solution error estimates\n");
@@ -92,38 +95,54 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   // Postprocess the capacitance matrix from the computed field solutions.
   BlockTimer bt1(Timer::POSTPRO);
   SaveMetadata(ksp);
-  PostprocessTerminals(post_op, laplace_op.GetSources(), V);
+  PostprocessTerminals(post_op, laplace_op.GetSourceVoltages(), V);
   post_op.MeasureFinalize(indicator);
   return {indicator, laplace_op.GlobalTrueVSize()};
 }
 
 void ElectrostaticSolver::PostprocessTerminals(
     PostOperator<ProblemType::ELECTROSTATIC> &post_op,
-    const std::map<int, mfem::Array<int>> &terminal_sources,
-    const std::vector<Vector> &V) const
+    const std::map<int, double> &terminal_voltages, const std::vector<Vector> &V) const
 {
   // Postprocess the Maxwell capacitance matrix. See p. 97 of the COMSOL AC/DC Module manual
-  // for the associated formulas based on the electric field energy based on a unit voltage
-  // excitation for each terminal. Alternatively, we could compute the resulting terminal
+  // for the associated formulas based on the electric field energy based on the voltage
+  // excitation of each terminal. Alternatively, we could compute the resulting terminal
   // charges from the prescribed voltage to get C directly as:
   //         Q_i = ∫ ρ dV = ∫ ∇ ⋅ (ε E) dV = ∫ (ε E) ⋅ n dS
   // and C_ij = Q_i/V_j. The energy formulation avoids having to locally integrate E = -∇V.
+  MFEM_VERIFY(terminal_voltages.size() == V.size(),
+              "Mismatch between the number of terminal excitations ("
+                  << terminal_voltages.size() << ") and solutions (" << V.size() << ")!\n");
+
   mfem::DenseMatrix C(V.size()), Cm(V.size());
+
+  // Voltage prescribed on terminal i during the i-th solve, in the same order as V (i.e.
+  // ordered by terminal index, as in the driver's solve loop). The excitation voltages come
+  // from the optional "Voltage" attribute of each terminal (1 by default).
+  std::vector<double> V_exc;
+  V_exc.reserve(terminal_voltages.size());
+  for (const auto &[idx, voltage] : terminal_voltages)
+  {
+    V_exc.push_back(voltage);
+    MFEM_VERIFY(voltage != 0.0, "Zero excitation voltage for terminal " << idx << "!\n");
+  }
+
   for (int i = 0; i < C.Height(); i++)
   {
-    // Diagonal: Cᵢᵢ = 2 Uₑ(Vᵢ) / Vᵢ² = (Vᵢᵀ K Vᵢ) / Vᵢ² (with ∀i, Vᵢ = 1)
+    // Diagonal: Cᵢᵢ = 2 Uₑ(Vᵢ) / Vᵢ² = (Vᵢᵀ K Vᵢ) / Vᵢ²
     auto &V_gf = post_op.GetVGridFunction().Real();
     auto &D_gf = post_op.GetDomainPostOp().D;
     V_gf.SetFromTrueDofs(V[i]);
     post_op.GetDomainPostOp().M_elec->Mult(V_gf, D_gf);
-    C(i, i) = Cm(i, i) = linalg::Dot<Vector>(post_op.GetComm(), V_gf, D_gf);
+    C(i, i) = Cm(i, i) =
+        linalg::Dot<Vector>(post_op.GetComm(), V_gf, D_gf) / (V_exc[i] * V_exc[i]);
 
     // Off-diagonals: Cᵢⱼ = Uₑ(Vᵢ + Vⱼ) / (Vᵢ Vⱼ) - 1/2 (Vᵢ/Vⱼ Cᵢᵢ + Vⱼ/Vᵢ Cⱼⱼ)
     //                    = (Vⱼᵀ K Vᵢ) / (Vᵢ Vⱼ)
     for (int j = i + 1; j < C.Width(); j++)
     {
       V_gf.SetFromTrueDofs(V[j]);
-      C(i, j) = linalg::Dot<Vector>(post_op.GetComm(), V_gf, D_gf);
+      C(i, j) = linalg::Dot<Vector>(post_op.GetComm(), V_gf, D_gf) / (V_exc[i] * V_exc[j]);
       Cm(i, j) = -C(i, j);
       Cm(i, i) -= Cm(i, j);
     }
@@ -147,15 +166,15 @@ void ElectrostaticSolver::PostprocessTerminals(
   using VT = Units::ValueType;
 
   // Write capacitance matrix data.
-  auto PrintMatrix = [&terminal_sources, this](const std::string &file,
-                                               const std::string &name,
-                                               const std::string &unit,
-                                               const mfem::DenseMatrix &mat, double scale)
+  auto PrintMatrix = [&terminal_voltages, this](const std::string &file,
+                                                const std::string &name,
+                                                const std::string &unit,
+                                                const mfem::DenseMatrix &mat, double scale)
   {
     TableWithCSVFile output(post_dir / file);
     output.table.insert(Column("i", "i", 0, 0, 2, ""));
     int j = 0;
-    for (const auto &[idx2, data2] : terminal_sources)
+    for (const auto &[idx2, voltage] : terminal_voltages)
     {
       output.table.insert(fmt::format("i2{}", idx2),
                           fmt::format("{}[i][{}] {}", name, idx2, unit));
@@ -163,7 +182,7 @@ void ElectrostaticSolver::PostprocessTerminals(
       output.table["i"] << idx2;
 
       auto &col = output.table[fmt::format("i2{}", idx2)];
-      for (std::size_t i = 0; i < terminal_sources.size(); i++)
+      for (std::size_t i = 0; i < terminal_voltages.size(); i++)
       {
         col << mat(i, j) * scale;
       }
@@ -181,10 +200,10 @@ void ElectrostaticSolver::PostprocessTerminals(
     TableWithCSVFile terminal_V(post_dir / "terminal-V.csv");
     terminal_V.table.insert(Column("i", "i", 0, 0, 2, ""));
     terminal_V.table.insert("Vinc", "V_inc[i] (V)");
-    for (const auto &[idx, data] : terminal_sources)
+    for (const auto &[idx, voltage] : terminal_voltages)
     {
       terminal_V.table["i"] << double(idx);
-      terminal_V.table["Vinc"] << iodata.units.Dimensionalize<VT::VOLTAGE>(1.0);
+      terminal_V.table["Vinc"] << iodata.units.Dimensionalize<VT::VOLTAGE>(voltage);
     }
     terminal_V.WriteFullTableTrunc();
   }

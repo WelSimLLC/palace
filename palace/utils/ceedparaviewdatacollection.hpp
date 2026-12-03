@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -27,6 +28,22 @@ namespace palace
 class CeedParaViewDataCollection : public mfem::ParaViewDataCollection
 {
 public:
+  // Direct construction from a filesystem path and the mesh to write, so callers can use
+  // std::optional<T>::emplace(path, mesh): clang rejects assigning a braced-init-list to
+  // std::optional, and mfem::DataCollection derivatives have no move ctor or move assign.
+  CeedParaViewDataCollection(const std::filesystem::path &collection_dir, mfem::Mesh *mesh)
+    : mfem::ParaViewDataCollection(collection_dir.filename().string(), mesh)
+  {
+    // The collection name must be a single path component: MFEM builds output paths as
+    // path + "/" + name, and a name containing separators makes the .pvd open fail because
+    // its parent directories were never created. Point the collection at the directory
+    // instead and keep only the leaf as the name.
+    if (collection_dir.has_parent_path())
+    {
+      SetPrefixPath(collection_dir.parent_path().string());
+    }
+  }
+
   // A component-major scalar subrange of a packed boundary point-field result. The
   // descriptor is intentionally narrow: batches are only supported for boundary output,
   // where every member shares one fixed sampling lattice.

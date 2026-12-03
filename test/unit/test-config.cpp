@@ -645,6 +645,37 @@ TEST_CASE("Config Boundary Ports", "[config][Serial]")
     CHECK(config::Validate(boundary_data).has_value());
   }
 
+  SECTION("Terminal voltage defaults to the unit excitation")
+  {
+    json boundaries = {{"Terminal", {{{"Attributes", {6}}, {"Index", 1}}}}};
+    config::BoundaryData boundary_data(boundaries);
+    CHECK(!config::Validate(boundary_data).has_value());
+    CHECK(boundary_data.terminal.at(1).voltage == 1.0);
+  }
+
+  SECTION("Terminal voltage is parsed")
+  {
+    json boundaries = {{"Terminal",
+                        {{{"Attributes", {13}}, {"Index", 1}, {"Voltage", 9.0}},
+                         {{"Attributes", {14}}, {"Index", 2}, {"Voltage", -2.5}}}}};
+    config::BoundaryData boundary_data(boundaries);
+    CHECK(!config::Validate(boundary_data).has_value());
+    CHECK(boundary_data.terminal.at(1).voltage == 9.0);
+    CHECK(boundary_data.terminal.at(2).voltage == -2.5);
+  }
+
+  SECTION("Terminal voltage must be nonzero and finite")
+  {
+    for (double voltage : {0.0, std::numeric_limits<double>::infinity(),
+                           std::numeric_limits<double>::quiet_NaN()})
+    {
+      json boundaries = {
+          {"Terminal", {{{"Attributes", {6}}, {"Index", 1}, {"Voltage", voltage}}}}};
+      CHECK_THROWS_WITH(config::BoundaryData(boundaries),
+                        Catch::Matchers::ContainsSubstring("\"Voltage\""));
+    }
+  }
+
   SECTION("SurfaceCurrent duplicate index fails validation")
   {
     json boundaries = {
@@ -1605,12 +1636,6 @@ TEST_CASE("Config Eigenmode saved modes", "[config][Serial]")
   CHECK(config::EigenSolverData(json{{"Target", 1.0}, {"N", 3}, {"Save", 2}}).n_post == 2);
   CHECK(config::EigenSolverData(json{{"Target", 1.0}, {"N", 2}, {"Save", 3}}).n_post == 2);
   CHECK(config::EigenSolverData(json{{"Target", 1.0}, {"N", 2}, {"Save", -1}}).n_post == 0);
-}
-
-TEST_CASE("Config Eigenmode minimum quality factor", "[config][Serial]")
-{
-  CHECK(config::EigenSolverData(json{{"Target", 1.0}}).min_q == 0.54);
-  CHECK(config::EigenSolverData(json{{"Target", 1.0}, {"MinQ", 0.0}}).min_q == 0.0);
 }
 
 TEST_CASE("Config Eigenmode iteration limits", "[config][Serial]")

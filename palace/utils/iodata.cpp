@@ -1319,6 +1319,12 @@ void IoData::NondimensionalizeInputs(std::unique_ptr<mfem::Mesh> &mesh)
     config::Nondimensionalize(units, data);
   }
 
+  // Terminal voltages.
+  for (auto &[idx, data] : boundaries.terminal)
+  {
+    config::Nondimensionalize(units, data);
+  }
+
   // Floquet periodic boundaries.
   config::Nondimensionalize(units, boundaries.periodic);
 

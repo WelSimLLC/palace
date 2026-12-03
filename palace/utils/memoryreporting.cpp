@@ -3,7 +3,18 @@
 
 #include "memoryreporting.hpp"
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX  // windows.h's min/max macros collide with std::numeric_limits
+#endif
+#include <windows.h>
+#include <psapi.h>
+#else
 #include <sys/resource.h>
+#endif
 
 #if defined(__APPLE__)
 #include <mach/mach.h>
@@ -36,7 +47,14 @@ namespace palace::memory_reporting
 // See: man footprint
 long GetCurrentMemory()
 {
-#if defined(__APPLE__)
+#if defined(_WIN32)
+  PROCESS_MEMORY_COUNTERS pmc;
+  if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc)))
+  {
+    return static_cast<long>(pmc.WorkingSetSize);
+  }
+  return 0;
+#elif defined(__APPLE__)
   task_vm_info_data_t vm_info;
   mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
   if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&vm_info),
@@ -69,6 +87,16 @@ long GetCurrentMemory()
 // Note that Linux reports the result in kilobytes, MacOS in bytes.
 long GetPeakMemory()
 {
+#if defined(_WIN32)
+  // Windows has no rusage; PSAPI reports the peak working set in bytes (same unit
+  // as macOS ru_maxrss below).
+  PROCESS_MEMORY_COUNTERS pmc;
+  if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc)))
+  {
+    return static_cast<long>(pmc.PeakWorkingSetSize);
+  }
+  return 0;
+#else
   struct rusage usage;
   if (getrusage(RUSAGE_SELF, &usage) == 0)
   {
@@ -81,6 +109,7 @@ long GetPeakMemory()
 #endif
   }
   return 0;
+#endif
 }
 
 std::string FormatBytes(double bytes)

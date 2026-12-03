@@ -778,6 +778,12 @@ public:
   // List of boundary attributes for this terminal.
   std::vector<int> attributes = {};
 
+  // Voltage prescribed on this terminal in [V], when it is the terminal driven for its own
+  // electrostatic solve. All other terminals and the grounded boundaries are held at zero
+  // volts during that solve, so this voltage only scales the field solution and the linear
+  // system right-hand side, not the postprocessed capacitance matrix.
+  double voltage = 1.0;
+
   TerminalData() = default;
   TerminalData(const json &terminal);
 };
@@ -1231,10 +1237,6 @@ public:
   bool init_v0 = true;
   bool init_v0_const = false;
 
-  // Minimum quality factor of the eigenmodes searched for in problems with damping (SLEPc
-  // only, values <= 0.5 disable the restriction).
-  double min_q = 0.54;
-
   // Orthogonalize basis vectors using a mass matrix inner product, instead of generating
   // using a standard ℓ² (Euclidean) norm.
   bool mass_orthog = false;
@@ -1605,6 +1607,7 @@ void Nondimensionalize(const Units &units, ConductivityData &data);
 void Nondimensionalize(const Units &units, ImpedanceData &data);
 void Nondimensionalize(const Units &units, SuperconductorData &data);
 void Nondimensionalize(const Units &units, LumpedPortData &data);
+void Nondimensionalize(const Units &units, TerminalData &data);
 void Nondimensionalize(const Units &units, PeriodicBoundaryData &data);
 void Nondimensionalize(const Units &units, WavePortData &data);
 void Nondimensionalize(const Units &units, SurfaceFluxData &data);

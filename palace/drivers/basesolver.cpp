@@ -117,7 +117,7 @@ namespace
 
 json LoadMetadata(const fs::path &post_dir)
 {
-  std::string path = post_dir / "palace.json";
+  std::string path = (post_dir / "palace.json").string();
   std::ifstream fi(path);
   if (!fi.is_open())
   {

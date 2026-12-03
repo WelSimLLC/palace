@@ -496,7 +496,7 @@ MagnetostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
         (step < n_current_steps)
             ? std::next(curlcurl_op.GetSurfaceCurrentOp().begin(), step)->first
             : std::next(flux_excitations.begin(), step - n_current_steps)->first;
-    domain_energy[step] = post_op.MeasureAndPrintAll(step, A[step], B, terminal_idx);
+    domain_energy[step] = post_op.MeasureAndPrintMagnetostatic(step, A[step], B, terminal_idx);
     estimator.AddErrorIndicator(B, domain_energy[step], indicator);
   }
 
