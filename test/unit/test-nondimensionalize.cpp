@@ -63,6 +63,9 @@ TEST_CASE("Nondimensionalize via IoData", "[nondimensionalize][Serial]")
   iodata.boundaries.lumpedport[1].Ls = 0.5e-9;
   iodata.boundaries.lumpedport[1].Cs = 0.5e-12;
 
+  // Electrostatic terminal voltage
+  iodata.boundaries.terminal[1].voltage = 9.0;  // V
+
   // Periodic boundary wave vector
   iodata.boundaries.periodic.wave_vector = {0.1, 0.2, 0.3};
 
@@ -101,6 +104,7 @@ TEST_CASE("Nondimensionalize via IoData", "[nondimensionalize][Serial]")
   const double Z_scale = units.GetScaleFactor<Units::ValueType::IMPEDANCE>();
   const double L_scale = units.GetScaleFactor<Units::ValueType::INDUCTANCE>();
   const double C_scale = units.GetScaleFactor<Units::ValueType::CAPACITANCE>();
+  const double V_scale = units.GetScaleFactor<Units::ValueType::VOLTAGE>();
   const double t_scale = units.GetScaleFactor<Units::ValueType::TIME>();
   const double f_scale = units.GetScaleFactor<Units::ValueType::FREQUENCY>();
 
@@ -134,6 +138,9 @@ TEST_CASE("Nondimensionalize via IoData", "[nondimensionalize][Serial]")
   CHECK(iodata.boundaries.lumpedport[1].Rs == Approx(25.0 / Z_scale));
   CHECK(iodata.boundaries.lumpedport[1].Ls == Approx(0.5e-9 / L_scale));
   CHECK(iodata.boundaries.lumpedport[1].Cs == Approx(0.5e-12 / C_scale));
+
+  // Terminal voltage
+  CHECK(iodata.boundaries.terminal[1].voltage == Approx(9.0 / V_scale));
 
   // Periodic wave vector (multiplied by mesh_scale)
   CHECK(iodata.boundaries.periodic.wave_vector[0] == Approx(0.1 * mesh_scale));
@@ -283,6 +290,16 @@ TEST_CASE("Nondimensionalize free functions", "[nondimensionalize][Serial]")
     CHECK(data.Ls == Approx(0.5e-9 / units.GetScaleFactor<Units::ValueType::INDUCTANCE>()));
     CHECK(data.Cs ==
           Approx(0.5e-12 / units.GetScaleFactor<Units::ValueType::CAPACITANCE>()));
+  }
+
+  SECTION("TerminalData")
+  {
+    config::TerminalData data;
+    data.voltage = 9.0;
+
+    config::Nondimensionalize(units, data);
+
+    CHECK(data.voltage == Approx(9.0 / units.GetScaleFactor<Units::ValueType::VOLTAGE>()));
   }
 
   SECTION("PeriodicBoundaryData")

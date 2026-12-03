@@ -39,7 +39,7 @@ LaplaceOperator::LaplaceOperator(const config::BoundaryData &boundaries,
     rt_fespaces(fem::ConstructFiniteElementSpaceHierarchy<mfem::RT_FECollection>(
         solver.linear.estimator_mg ? solver.linear.mg_max_levels : 1, mesh, rt_fecs)),
     mat_op(materials, boundaries.periodic, problem_type, *mesh.back()),
-    source_attr_lists(ConstructSources(boundaries.terminal))
+    sources(ConstructSources(boundaries.terminal))
 {
   // Print essential BC information.
   if (dbc_attr.Size())
@@ -124,18 +124,21 @@ mfem::Array<int> LaplaceOperator::SetUpBoundaryProperties(
   return dbc_bcs;
 }
 
-std::map<int, mfem::Array<int>>
+std::map<int, LaplaceOperator::SourceData>
 LaplaceOperator::ConstructSources(const std::map<int, config::TerminalData> &terminal)
 {
-  // Construct mapping from terminal index to list of associated attributes.
-  std::map<int, mfem::Array<int>> attr_lists;
+  // Construct mapping from terminal index to the boundary attributes and the voltage
+  // prescribed on them for that terminal's own solve.
+  std::map<int, SourceData> source_map;
   for (const auto &[idx, data] : terminal)
   {
-    mfem::Array<int> &attr_list = attr_lists[idx];
-    attr_list.Reserve(static_cast<int>(data.attributes.size()));
-    attr_list.Append(data.attributes.data(), static_cast<int>(data.attributes.size()));
+    SourceData &source = source_map[idx];
+    source.voltage = data.voltage;
+    source.attributes.Reserve(static_cast<int>(data.attributes.size()));
+    source.attributes.Append(data.attributes.data(),
+                             static_cast<int>(data.attributes.size()));
   }
-  return attr_lists;
+  return source_map;
 }
 
 namespace
@@ -222,17 +225,21 @@ std::unique_ptr<Operator> LaplaceOperator::GetStiffnessMatrix()
 void LaplaceOperator::GetExcitationVector(int idx, const Operator &K, Vector &X,
                                           Vector &RHS)
 {
-  // Apply the Dirichlet BCs to the solution vector: V = 1 on terminal boundaries with the
-  // given index, V = 0 on all ground and other terminal boundaries.
+  // Apply the Dirichlet BCs to the solution vector: the prescribed voltage on the terminal
+  // boundaries with the given index, zero on all ground and other terminal boundaries.
+  // Since the system is linear, a voltage V scales both the solution and the eliminated
+  // right-hand side by V relative to the unit voltage solve.
   mfem::ParGridFunction x(&GetH1Space().Get());
   x = 0.0;
 
   // Get a marker of all boundary attributes with the given source surface index.
   const mfem::ParMesh &mesh = GetMesh();
   int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
-  mfem::Array<int> source_marker = mesh::AttrToMarker(bdr_attr_max, source_attr_lists[idx]);
-  mfem::ConstantCoefficient one(1.0);
-  x.ProjectBdrCoefficient(one, source_marker);  // Values are only correct on master
+  const auto it = sources.find(idx);
+  MFEM_VERIFY(it != sources.end(), "Unknown terminal index " << idx << "!\n");
+  mfem::Array<int> source_marker = mesh::AttrToMarker(bdr_attr_max, it->second.attributes);
+  mfem::ConstantCoefficient voltage(it->second.voltage);
+  x.ProjectBdrCoefficient(voltage, source_marker);  // Values are only correct on master
 
   // Eliminate the essential BC to get the RHS vector.
   X.SetSize(GetH1Space().GetTrueVSize());

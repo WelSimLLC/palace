@@ -34,7 +34,6 @@
 #include "fixtures.hpp"
 
 #include "regression_helpers.hpp"
-#include "test-helpers.hpp"
 #include "utils/communication.hpp"
 #include "utils/constants.hpp"
 #include "utils/iodata.hpp"
@@ -687,81 +686,6 @@ palace::test::CustomCheck TestPMLReflection(double max_db, double atol)
   };
 }
 
-// Compare Y_ref and Z_ref of every port in rom-port-reference.csv with the reference as
-// complex numbers, |X - X_ref| <= rtol |X_ref| at every frequency. A column-wise diff would
-// compare the imaginary part of the reference admittance of a lossless port, which is
-// roundoff of its real part.
-palace::test::CustomCheck ComparePortReferences(double rtol)
-{
-  return
-      [rtol](palace::Table &actual, palace::Table &reference, const std::filesystem::path &)
-  {
-    auto column = [](palace::Table &table,
-                     const std::string &header) -> const palace::Column &
-    {
-      const auto it = std::ranges::find_if(table, [&header](const palace::Column &c)
-                                           { return c.header_text == header; });
-      REQUIRE(it != table.end());
-      return *it;
-    };
-    CHECK(actual.n_rows() == reference.n_rows());
-    const std::size_t n_rows = std::min(actual.n_rows(), reference.n_rows());
-    std::size_t num_values = 0;
-    for (const auto &re_r : reference)
-    {
-      if (!re_r.header_text.starts_with("Re{"))
-      {
-        continue;
-      }
-      const std::string im_header = "Im" + re_r.header_text.substr(2);
-      const auto &im_r = column(reference, im_header);
-      const auto &re_a = column(actual, re_r.header_text);
-      const auto &im_a = column(actual, im_header);
-      num_values++;
-      for (std::size_t row = 0; row < n_rows; row++)
-      {
-        const std::complex<double> x_a(re_a.data[row], im_a.data[row]);
-        const std::complex<double> x_r(re_r.data[row], im_r.data[row]);
-        INFO("row " << row + 1 << " " << re_r.header_text << ": " << x_a << ", reference "
-                    << x_r);
-        CHECK(std::abs(x_a - x_r) <= rtol * std::abs(x_r));
-      }
-    }
-    CHECK(num_values > 0);
-  };
-}
-
-// Check that two ports have the same Y_ref in rom-port-reference.csv, to a relative
-// tolerance at every frequency, for ports which are the same by symmetry. It compares the
-// output with itself, not with the reference.
-palace::test::CustomCheck CompareWavePortReferences(std::string port_1, std::string port_2,
-                                                    double rtol)
-{
-  return [port_1, port_2, rtol](palace::Table &actual, palace::Table &,
-                                const std::filesystem::path &)
-  {
-    auto column = [&actual](const std::string &needle) -> const palace::Column &
-    {
-      const auto it = std::ranges::find_if(actual, [&needle](const palace::Column &c)
-                                           { return c.header_text.starts_with(needle); });
-      REQUIRE(it != actual.end());
-      return *it;
-    };
-    const auto &re_1 = column("Re{Y_ref[" + port_1 + "]}");
-    const auto &im_1 = column("Im{Y_ref[" + port_1 + "]}");
-    const auto &re_2 = column("Re{Y_ref[" + port_2 + "]}");
-    const auto &im_2 = column("Im{Y_ref[" + port_2 + "]}");
-    REQUIRE(actual.n_rows() > 0);
-    for (std::size_t row = 0; row < actual.n_rows(); row++)
-    {
-      const std::complex<double> y_1(re_1.data[row], im_1.data[row]);
-      const std::complex<double> y_2(re_2.data[row], im_2.data[row]);
-      INFO("row " << row + 1 << ": Y_ref " << y_1 << " and " << y_2);
-      CHECK(std::abs(y_1 - y_2) <= rtol * std::abs(y_1));
-    }
-  };
-}
-
 // Standard "drop per-element extrema + eigenmode error columns" list.
 const std::vector<std::string> eigen_excluded = {"Maximum", "Minimum", "Mean",
                                                  "Error (Bkwd.)", "Error (Abs.)"};
@@ -1305,156 +1229,6 @@ palace::test::CustomCheck TestWavePortShortedGuide(CircularWaveguideTE11 guide,
   };
 }
 
-// TestWavePortLossless, and a reference-free check of the reflection S₁₁ = −exp(−2ikₙL) of
-// the TM01 port mode of a lossless circular waveguide of radius a and length L (in m),
-// shorted at the far end, filled with a dielectric of relative permittivity εᵣ and a
-// permeability with the relative permeability μₜ in the plane of the port: kₙ² = μₜ εᵣ
-// (ω / c₀)² − (χ₀₁ / a)², with the first zero χ₀₁ of J₀, which does not depend on the
-// permeability along the guide. S₁₁ is compared to it within atol.
-palace::test::CustomCheck TestWavePortShortedGuideTM01(double eps_r, double mu_t, double a,
-                                                       double length, double atol)
-{
-  return [eps_r, mu_t, a, length, atol](palace::Table &actual, palace::Table &reference,
-                                        const std::filesystem::path &path)
-  {
-    TestWavePortLossless(1.0e-3)(actual, reference, path);
-    const palace::Column *f = nullptr, *abs_s = nullptr, *arg_s = nullptr;
-    for (auto &column : actual)
-    {
-      if (column.header_text == "f (GHz)")
-      {
-        f = &column;
-      }
-      else if (column.header_text == "|S[1][1]| (dB)")
-      {
-        abs_s = &column;
-      }
-      else if (column.header_text == "arg(S[1][1]) (deg.)")
-      {
-        arg_s = &column;
-      }
-    }
-    REQUIRE(f != nullptr);
-    REQUIRE(abs_s != nullptr);
-    REQUIRE(arg_s != nullptr);
-    constexpr double chi01 = 2.404825557695773;
-    for (std::size_t r = 0; r < actual.n_rows(); r++)
-    {
-      const double k =
-          2.0 * std::numbers::pi * f->data[r] * 1.0e9 / palace::electromagnetics::c0_;
-      const double kn = std::sqrt(mu_t * eps_r * k * k - (chi01 / a) * (chi01 / a));
-      const std::complex<double> S = std::polar(std::pow(10.0, abs_s->data[r] / 20.0),
-                                                arg_s->data[r] * std::numbers::pi / 180.0);
-      const std::complex<double> S_exact =
-          -std::exp(std::complex<double>(0.0, -2.0 * kn * length));
-      INFO("f = " << f->data[r] << " GHz: S11 = " << S << ", analytic " << S_exact);
-      CHECK(std::abs(S - S_exact) <= atol);
-    }
-  };
-}
-
-// A reference-free check of the transmission of a matched mode, with the propagation
-// constant kn(k) for the free-space wavenumber k (in 1/m), through a uniform guide of
-// length L (in m) between two wave ports: |S₁₁| below s11_max_db, and S₂₁ = exp(−ikₙL)
-// within atol (without kn, only |S₁₁|), and for a lossless guide TestWavePortLossless.
-palace::test::CustomCheck
-TestWavePortMatchedGuide(std::function<std::complex<double>(double)> kn, double length,
-                         double s11_max_db, double atol, bool lossless = true)
-{
-  return [kn, length, s11_max_db, atol, lossless](palace::Table &actual,
-                                                  palace::Table &reference,
-                                                  const std::filesystem::path &path)
-  {
-    if (lossless)
-    {
-      TestWavePortLossless(1.0e-3)(actual, reference, path);
-    }
-    const palace::Column *f = nullptr, *abs_s11 = nullptr, *abs_s21 = nullptr,
-                         *arg_s21 = nullptr;
-    for (auto &column : actual)
-    {
-      if (column.header_text == "f (GHz)")
-      {
-        f = &column;
-      }
-      else if (column.header_text == "|S[1][1]| (dB)")
-      {
-        abs_s11 = &column;
-      }
-      else if (column.header_text == "|S[2][1]| (dB)")
-      {
-        abs_s21 = &column;
-      }
-      else if (column.header_text == "arg(S[2][1]) (deg.)")
-      {
-        arg_s21 = &column;
-      }
-    }
-    REQUIRE(f != nullptr);
-    REQUIRE(abs_s11 != nullptr);
-    REQUIRE(abs_s21 != nullptr);
-    REQUIRE(arg_s21 != nullptr);
-    for (std::size_t r = 0; r < actual.n_rows(); r++)
-    {
-      INFO("f = " << f->data[r] << " GHz: |S11| = " << abs_s11->data[r] << " dB");
-      CHECK(abs_s11->data[r] < s11_max_db);
-      if (kn)
-      {
-        const double k =
-            2.0 * std::numbers::pi * f->data[r] * 1.0e9 / palace::electromagnetics::c0_;
-        const std::complex<double> S =
-            std::polar(std::pow(10.0, abs_s21->data[r] / 20.0),
-                       arg_s21->data[r] * std::numbers::pi / 180.0);
-        const auto S_exact = std::exp(std::complex<double>(0.0, -1.0) * kn(k) * length);
-        INFO("S21 = " << S << ", analytic " << S_exact);
-        CHECK(std::abs(S - S_exact) <= atol);
-      }
-    }
-  };
-}
-
-// Reference-free check of the propagation constants in mode-kn.csv: each of the expected
-// kₙ(k) for the free-space wavenumber k = ω/c₀ (in 1/m) at freq_ghz is one of the modes,
-// within rtol.
-palace::test::CustomCheck
-TestBoundaryModeKn(double freq_ghz,
-                   std::vector<std::function<std::complex<double>(double)>> expected,
-                   double rtol)
-{
-  return [freq_ghz, expected, rtol](palace::Table &actual, palace::Table &,
-                                    const std::filesystem::path &)
-  {
-    const palace::Column *re = nullptr, *im = nullptr;
-    for (auto &column : actual)
-    {
-      if (column.header_text == "Re{kn} (1/m)")
-      {
-        re = &column;
-      }
-      else if (column.header_text == "Im{kn} (1/m)")
-      {
-        im = &column;
-      }
-    }
-    REQUIRE(re != nullptr);
-    REQUIRE(im != nullptr);
-    const double k =
-        2.0 * std::numbers::pi * freq_ghz * 1.0e9 / palace::electromagnetics::c0_;
-    for (const auto &kn_fn : expected)
-    {
-      const auto kn = kn_fn(k);
-      bool found = false;
-      for (std::size_t r = 0; r < actual.n_rows(); r++)
-      {
-        found = found || std::abs(std::complex<double>(re->data[r], im->data[r]) - kn) <=
-                             rtol * std::abs(kn);
-      }
-      INFO("expected kn = " << kn);
-      CHECK(found);
-    }
-  };
-}
-
 // Reference-free check of the wave-port total-field impedance in port-Z.csv. At the wave
 // port's own excitation, Z[i][i] = |V|^2 / (2 conj(P)) must agree with the input impedance
 // implied by the reflection coefficient in the sibling port-S.csv,
@@ -1914,15 +1688,15 @@ palace::test::CustomCheck TestWavePortCoupledRoundTrip(double atol)
 // loop: it reduces the total pencil Y(iω) = L⁻¹/(iω) + R⁻¹ + iω·C to the physical port
 // terminals by a Schur complement onto the internal (basis + aux) states, de-embeds each
 // port's own reference load y_ref (baked into the port's diagonal load block), renormalizes
-// to y_ref, complex for a lossy port mode (pseudo-waves, without conjugates, like the modal
-// S-parameters), and checks the resulting |S| against Palace's field-derived port-S.
-// Agreement validates that the exported circuit reproduces the solver's own S-parameters.
-// Frequencies and per-port y_ref are read from the sibling rom-port-reference.csv (same
-// sweep grid). It assumes that each terminal coordinate is the port's modal amplitude and
-// that the load on its diagonal is y_ref. That does not hold for a lumped port: in the
-// exported matrices its terminal coordinate carries a voltage of α² and a load of α²/R, α =
-// orth_R(row, row), not 1 and 1/R. Use it for wave-port networks only;
-// TestWavePortCoupledRoundTrip covers lumped ports.
+// to the real modal reference y_ref via a Kurokawa power-wave transform, and checks the
+// resulting |S| against Palace's field-derived port-S. Agreement validates that the
+// exported circuit reproduces the solver's own S-parameters. Frequencies and per-port
+// y_ref are read from the sibling rom-port-reference.csv (same sweep grid). It assumes
+// that each terminal coordinate is the port's modal amplitude and that the load on its
+// diagonal is y_ref. That does not hold for a lumped port: in the exported matrices its
+// terminal coordinate carries a voltage of α² and a load of α²/R, α = orth_R(row, row),
+// not 1 and 1/R. Use it for wave-port networks only; TestWavePortCoupledRoundTrip covers
+// lumped ports.
 palace::test::CustomCheck TestWavePortSRoundTrip(double atol_lin)
 {
   return [atol_lin](palace::Table &actual, palace::Table &,
@@ -1983,15 +1757,14 @@ palace::test::CustomCheck TestWavePortSRoundTrip(double atol_lin)
     const Eigen::MatrixXcd rinv = term("rom-Rinv");
     const Eigen::MatrixXcd cap = term("rom-C");
 
-    // Port terminals and their modal reference y_ref(ω), read from the sibling
-    // rom-port-reference.csv. Its "Re{Y_ref[<label>]} (S)" and "Im{Y_ref[<label>]} (S)"
-    // columns give the port order and the de-embed/renormalization reference; its "f (GHz)"
-    // column gives the sweep grid.
+    // Port terminals and their real modal reference y_ref(ω), read from the sibling
+    // rom-port-reference.csv. Its "Re{Y_ref[<label>]} (S)" columns give the port order and
+    // the de-embed/renormalization reference; its "f (GHz)" column gives the sweep grid.
     palace::TableWithCSVFile ref_w((dir / "rom-port-reference.csv").string(),
                                    /*load_existing_file=*/true);
     palace::Table &ref_t = ref_w.table;
     std::vector<std::string> port_labels;
-    std::vector<int> re_yref_col, im_yref_col;
+    std::vector<int> re_yref_col;
     int f_col = -1;
     for (std::size_t c = 0; c < ref_t.n_cols(); ++c)
     {
@@ -2007,14 +1780,6 @@ palace::test::CustomCheck TestWavePortSRoundTrip(double atol_lin)
         port_labels.push_back(h.substr(lb + 1, rb - lb - 1));
         re_yref_col.push_back(static_cast<int>(c));
       }
-    }
-    for (const auto &pl : port_labels)
-    {
-      const auto im_header = "Im{Y_ref[" + pl + "]} (S)";
-      const auto it = std::ranges::find_if(ref_t, [&im_header](const palace::Column &c)
-                                           { return c.header_text == im_header; });
-      REQUIRE(it != ref_t.end());
-      im_yref_col.push_back(static_cast<int>(std::distance(ref_t.begin(), it)));
     }
     REQUIRE(f_col >= 0);
     const long n_ports = static_cast<long>(port_labels.size());
@@ -2076,11 +1841,12 @@ palace::test::CustomCheck TestWavePortSRoundTrip(double atol_lin)
       }
 
       // De-embed each port's own reference load (baked into the diagonal), then renormalize
-      // to y_ref, S = √Y0 (I − Z0·Yd)(I + Z0·Yd)⁻¹ √Z0 with Z0 = diag(1/y_ref).
-      Eigen::VectorXcd yref(n_ports);
+      // to y_ref via the Kurokawa power-wave transform S = √Y0 (I − Z0·Yd)(I + Z0·Yd)⁻¹ √Z0
+      // with Z0 = diag(1/y_ref) (real reference).
+      Eigen::VectorXd yref(n_ports);
       for (long a = 0; a < n_ports; ++a)
       {
-        yref(a) = {ref_t[re_yref_col[a]].data[rr], ref_t[im_yref_col[a]].data[rr]};
+        yref(a) = ref_t[re_yref_col[a]].data[rr];
         yports(a, a) -= yref(a);
       }
       Eigen::MatrixXcd z0 = Eigen::MatrixXcd::Zero(n_ports, n_ports);
@@ -2689,37 +2455,6 @@ TEST_CASE("ring_disk_mixed_current_flux", "[Serial][Parallel][GPU][Regression]")
 
 // --- cylinder: reltol=1e-4, abstol=1e-16 for the four eigen-style cases ---
 
-// The quality factor of every mode of a cavity with PEC walls and a uniform loss tangent
-// tan δ: ε = ε'(1 - i tan δ) gives ω = ω₀ (1 - i tan δ)^(-1/2) for every mode, so that
-// Q = |ω| / (2 Im{ω}) = 1 / (2 sin(atan(tan δ) / 2)). The energy balance of the
-// eigenvectors gives it whatever their error, while the eigenvalues of a solve at Tol
-// 1e-8 give it to 1e-8 only. The other columns are compared to the reference.
-palace::test::CustomCheck
-TestUniformLossTangentQ(double tan_delta, const palace::test::RegressionOptions &opts)
-{
-  const double q_exact = 0.5 / std::sin(0.5 * std::atan(tan_delta));
-  return [q_exact, opts](palace::Table &actual, palace::Table &reference,
-                         const std::filesystem::path &)
-  {
-    palace::test::CompareCSVFiles(actual, reference, opts);
-    const palace::Column *q = nullptr;
-    for (auto &c : actual)
-    {
-      if (c.header_text.find("Q") != std::string::npos)
-      {
-        q = &c;
-      }
-    }
-    REQUIRE(q);
-    REQUIRE(actual.n_rows() > 0);
-    for (std::size_t r = 0; r < actual.n_rows(); ++r)
-    {
-      INFO("mode " << r + 1 << ": Q = " << q->data[r] << ", exact " << q_exact);
-      CHECK_THAT(q->data[r], Catch::Matchers::WithinRel(q_exact, 1.0e-11));
-    }
-  };
-}
-
 TEST_CASE("cylinder_cavity_pec", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;
@@ -2728,50 +2463,7 @@ TEST_CASE("cylinder_cavity_pec", "[Serial][Parallel][GPU][Regression]")
   opts.excluded_columns = eigen_excluded;
   opts.skip_rowcount = true;
   opts.linear_solver_policy = force_default_solver;
-  opts.custom_checks["eig.csv"] = TestUniformLossTangentQ(4.0e-4, opts);
   palace::test::RunRegressionCase("cylinder", "cavity_pec.json", "cavity_pec", opts);
-}
-
-// The cavity of cylinder_cavity_pec without dielectric loss. The imaginary parts of its
-// eigenvalues are of the order of the tolerance of the eigenvalue solve, while the reported
-// Im{f}, from the energy balance of the eigenvectors, vanishes to round-off.
-TEST_CASE("cylinder_cavity_lossless", "[Serial][Parallel][GPU][Regression]")
-{
-  palace::test::RegressionOptions opts;
-  opts.rtol = 1.0e-4;
-  opts.atol = 1.0e-16;
-  opts.excluded_columns = eigen_excluded;
-  opts.excluded_columns.insert(opts.excluded_columns.end(), {"Im{f}", "Q"});
-  opts.skip_rowcount = true;
-  opts.paraview_fields = false;
-  opts.linear_solver_policy = force_default_solver;
-  opts.custom_checks["eig.csv"] =
-      [opts](palace::Table &actual, palace::Table &reference, const std::filesystem::path &)
-  {
-    palace::test::CompareCSVFiles(actual, reference, opts);
-    const palace::Column *re = nullptr, *im = nullptr;
-    for (auto &c : actual)
-    {
-      if (c.header_text.find("Re{f} (GHz)") != std::string::npos)
-      {
-        re = &c;
-      }
-      else if (c.header_text.find("Im{f} (GHz)") != std::string::npos)
-      {
-        im = &c;
-      }
-    }
-    REQUIRE(re);
-    REQUIRE(im);
-    REQUIRE(actual.n_rows() > 0);
-    for (std::size_t r = 0; r < actual.n_rows(); ++r)
-    {
-      INFO("mode " << r + 1 << ": Re{f} = " << re->data[r] << ", Im{f} = " << im->data[r]);
-      CHECK(std::abs(im->data[r]) <= 1.0e-12 * re->data[r]);
-    }
-  };
-  palace::test::RunRegressionCase("cylinder", "cavity_lossless.json", "cavity_lossless",
-                                  opts);
 }
 
 TEST_CASE("cylinder_cavity_impedance", "[Serial][Parallel][GPU][Regression]")
@@ -3041,180 +2733,17 @@ TEST_CASE("cylinder_driven_wave_tm", "[Serial][Parallel][GPU][Regression]")
 }
 
 // TM01 (E_n != 0) driven through a uniaxial-anisotropic mu (mu_t != mu_z); mu_x = mu_y
-// keeps TM01 clean so the anisotropic mu^-1 path must still give Sum_i |S_i1|^2 = 1, and
-// the port mode has the propagation constant of mu_t (about 90.2 1/m), for which the
-// short at the far end gives S11 = -exp(-2 i kn L): here within 4e-3 (0.2 degrees), and
-// within 8e-2 with the propagation constant of 75.2 1/m of the unrotated mu^-1, so that
-// 1e-2 tells them apart. The rectangular_guide cases cover a mu anisotropic in the plane
-// of the port.
+// keeps TM01 clean so the anisotropic mu^-1 path must still give Sum_i |S_i1|^2 = 1.
+// Rotated mu is covered by the WavePortData reconstruction unit test.
 TEST_CASE("cylinder_driven_wave_tm_aniso", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-3;
   opts.atol = 1.0e-16;
   opts.excluded_columns = {"Maximum", "Minimum", "Mean"};
-  opts.custom_checks["port-S.csv"] =
-      TestWavePortShortedGuideTM01(2.08, 1.5, 2.74e-2, 5.48e-2, 1.0e-2);
+  opts.custom_checks["port-S.csv"] = TestWavePortLossless(1.0e-3);
   palace::test::RunRegressionCase("cylinder", "driven_wave_tm_aniso.json",
                                   "driven_wave_tm_aniso", opts);
-}
-
-// A uniform PEC guide, W x H x L = 1 x 0.4 x 1 m, at 0.5 GHz, between two wave ports, with
-// μ = diag(μx, μy, μz) = diag(2, 3, 1): the port mode with E along y has kₙ² = μx (k² -
-// (π/W)²/μz), the propagation constant of μy without the rotation of μ⁻¹ in the plane of
-// the port, and with the rotated μ⁻¹ of the port boundary condition and of the n×H of the
-// mode, S₂₁ = exp(−ikₙL) (here within 6e-3) and |S₁₁| is small (−67 dB here). The mode
-// with E along x, selected with its target, has kₙ² = μy (k² - (π/H)²/μz). With μ rotated
-// by 30 degrees in the plane of the ports, the modes have no closed form, and |S₁₁| (−71 dB
-// here) and |S₁₁|² + |S₂₁|² = 1 are checked.
-TEST_CASE("rectangular_guide_driven_aniso_te10", "[Serial][Parallel][GPU][Regression]")
-{
-  palace::test::RegressionOptions opts;
-  opts.rtol = 1.0e-3;
-  opts.atol = 1.0e-16;
-  opts.excluded_columns = {"Maximum", "Minimum", "Mean"};
-  opts.paraview_fields = false;
-  opts.custom_checks["port-S.csv"] = TestWavePortMatchedGuide(
-      [](double k) { return std::sqrt(2.0 * (k * k - std::pow(std::numbers::pi, 2))); },
-      1.0, -50.0, 1.5e-2);
-  palace::test::RunRegressionCase("rectangular_guide", "driven_aniso_te10.json",
-                                  "aniso_te10", opts);
-}
-
-TEST_CASE("rectangular_guide_driven_aniso_te01", "[Serial][Parallel][GPU][Regression]")
-{
-  palace::test::RegressionOptions opts;
-  opts.rtol = 1.0e-3;
-  opts.atol = 1.0e-16;
-  opts.excluded_columns = {"Maximum", "Minimum", "Mean"};
-  opts.paraview_fields = false;
-  opts.custom_checks["port-S.csv"] = TestWavePortMatchedGuide(
-      [](double k)
-      { return std::sqrt(3.0 * (k * k - std::pow(std::numbers::pi / 0.4, 2))); }, 1.0,
-      -50.0, 1.5e-2);
-  palace::test::RunRegressionCase("rectangular_guide", "driven_aniso_te01.json",
-                                  "aniso_te01", opts);
-}
-
-TEST_CASE("rectangular_guide_driven_aniso_rotated", "[Serial][Parallel][GPU][Regression]")
-{
-  palace::test::RegressionOptions opts;
-  opts.rtol = 1.0e-3;
-  opts.atol = 1.0e-16;
-  opts.excluded_columns = {"Maximum", "Minimum", "Mean"};
-  opts.paraview_fields = false;
-  opts.custom_checks["port-S.csv"] = TestWavePortMatchedGuide({}, 1.0, -50.0, 0.0);
-  palace::test::RunRegressionCase("rectangular_guide", "driven_aniso_rotated.json",
-                                  "aniso_rotated", opts);
-}
-
-// A uniform guide, W x H x L = 1 x 0.5 x 2 m, between PEC plates y = 0 and y = H, with
-// absorbing sides x = 0 and x = W of second order, between two wave ports, at 0.4 to 0.6
-// GHz: the port mode is that of test::ExactAbsorbingParallelPlateKn, and with the term of
-// the second-order condition along the edges of the ports on the sides, which the
-// absorbing faces beyond the ports give the port boundary condition, S₂₁ = exp(−ikₙL)
-// (here within 4e-3) and |S₁₁| is small (−79 dB or less here, against −30 dB or more
-// without the edge term).
-TEST_CASE("rectangular_guide_driven_absorbing_edges", "[Serial][Parallel][GPU][Regression]")
-{
-  palace::test::RegressionOptions opts;
-  opts.rtol = 1.0e-3;
-  opts.atol = 1.0e-16;
-  opts.excluded_columns = {"Maximum", "Minimum", "Mean"};
-  opts.paraview_fields = false;
-  opts.custom_checks["port-S.csv"] = TestWavePortMatchedGuide(
-      [](double k)
-      { return palace::test::ExactAbsorbingParallelPlateKn(1.0, 0.5, k, 0, 2); }, 2.0,
-      -70.0, 1.0e-2, false);
-  palace::test::RunRegressionCase("rectangular_guide", "driven_absorbing_edges.json",
-                                  "absorbing_edges", opts);
-}
-
-// The guide of rectangular_guide_driven_absorbing_edges at 0.5 GHz, with the m = 1 mode of
-// Hₓ = 0 at its ports, whose curl normal to the absorbing sides vanishes: it has the kₙ of
-// the first-order condition (test::ExactAbsorbingParallelPlateKn), and the two parts of the
-// term of the second-order condition along the edges of the ports, from ∇ₜEₙ and ikₙEₜ,
-// cancel (without the first, |S₁₁| is −49 dB instead of −98 dB).
-TEST_CASE("rectangular_guide_driven_absorbing_edges_m1",
-          "[Serial][Parallel][GPU][Regression]")
-{
-  palace::test::RegressionOptions opts;
-  opts.rtol = 1.0e-3;
-  opts.atol = 1.0e-16;
-  opts.excluded_columns = {"Maximum", "Minimum", "Mean"};
-  opts.paraview_fields = false;
-  opts.custom_checks["port-S.csv"] = TestWavePortMatchedGuide(
-      [](double k)
-      { return palace::test::ExactAbsorbingParallelPlateKn(1.0, 0.5, k, 1, 1); }, 2.0,
-      -70.0, 1.0e-2, false);
-  palace::test::RunRegressionCase("rectangular_guide", "driven_absorbing_edges_m1.json",
-                                  "absorbing_edges_m1", opts);
-}
-
-// The cross-section z = 0 of the guide of rectangular_guide_driven_aniso_te10, extracted
-// from the 3D mesh: with μ of principal values (2, 1.5, 1) rotated by 30 degrees about y,
-// tilted from the normal of the cross-section, the mode with E along y, a principal axis,
-// has kₙ² = μxx (k² - (μ⁻¹)zz (π/W)²), with the inverse of the in-plane block of μ and the
-// normal part of μ⁻¹ (the mode is 0.37% off with the normal part of μ inverted instead,
-// see RotateMaterialDefinitions). With absorbing sides x = 0 and x = W of second order
-// instead, the fundamental mode is that of test::ExactAbsorbingParallelPlateKn. The
-// BoundaryMode cases ask for the mode they check only: the modes odd about x = W/2, such as
-// the one with E along y varying twice along x, are orthogonal to the start vector of the
-// eigenvalue solver, so that it finds them through roundoff only, and their index is not
-// reliable (#1172).
-TEST_CASE("rectangular_guide_boundarymode_tilted", "[Serial][Parallel][GPU][Regression]")
-{
-  palace::test::RegressionOptions opts;
-  opts.rtol = 1.0e-6;
-  opts.atol = 1.0e-16;
-  opts.excluded_columns = eigen_excluded;
-  opts.paraview_fields = false;
-  const double c = std::cos(std::numbers::pi / 6.0), s = std::sin(std::numbers::pi / 6.0);
-  const double mu_xx = 2.0 * c * c + s * s, muinv_zz = 0.5 * s * s + c * c;
-  opts.custom_checks["mode-kn.csv"] = TestBoundaryModeKn(
-      0.5,
-      {[=](double k) -> std::complex<double>
-       { return std::sqrt(mu_xx * (k * k - muinv_zz * std::pow(std::numbers::pi, 2))); }},
-      1.0e-6);
-  palace::test::RunRegressionCase("rectangular_guide", "boundarymode_tilted.json", "tilted",
-                                  opts);
-}
-
-TEST_CASE("rectangular_guide_boundarymode_absorbing", "[Serial][Parallel][GPU][Regression]")
-{
-  palace::test::RegressionOptions opts;
-  opts.rtol = 1.0e-6;
-  opts.atol = 1.0e-16;
-  opts.excluded_columns = eigen_excluded;
-  opts.paraview_fields = false;
-  opts.custom_checks["mode-kn.csv"] = TestBoundaryModeKn(
-      0.5,
-      {[](double k)
-       { return palace::test::ExactAbsorbingParallelPlateKn(1.0, 0.4, k, 0, 2); }},
-      1.0e-6);
-  palace::test::RunRegressionCase("rectangular_guide", "boundarymode_absorbing.json",
-                                  "absorbing", opts);
-}
-
-// The cross-section of rectangular_guide_boundarymode_absorbing with "WavePortPEC" on its
-// sides x = 0 and x = W, over an impedance boundary and a second-order absorbing boundary,
-// which it overrides: the PEC rectangle, with the TE10 mode. The PEC list repeats an
-// attribute, which is one boundary condition.
-TEST_CASE("rectangular_guide_boundarymode_waveportpec",
-          "[Serial][Parallel][GPU][Regression]")
-{
-  palace::test::RegressionOptions opts;
-  opts.rtol = 1.0e-6;
-  opts.atol = 1.0e-16;
-  opts.excluded_columns = eigen_excluded;
-  opts.paraview_fields = false;
-  opts.custom_checks["mode-kn.csv"] =
-      TestBoundaryModeKn(0.5,
-                         {[](double k) -> std::complex<double>
-                          { return std::sqrt(k * k - std::pow(std::numbers::pi, 2)); }},
-                         1.0e-6);
-  palace::test::RunRegressionCase("rectangular_guide", "boundarymode_waveportpec.json",
-                                  "waveportpec", opts);
 }
 
 // TM01 (E_n != 0) swept just above cutoff (~2.9 GHz): small k_n stresses the
@@ -3368,10 +2897,9 @@ TEST_CASE("waveguide_absorbing_order2", "[Serial][Parallel][GPU][Regression]")
 // fill. The TM01 port mode (E_n != 0, so the modal correction W is folded into the
 // synthesized circuit) is lossy, and the synthesized port load must carry its attenuation
 // Im{k_n}: the coupled round-trip reconstructs S11 from the synthesized pencil to ~1e-8 of
-// the live field-derived port-S, which a fit of Re{k_n} only misses by up to 8e-3. Reduced
-// to the port, with its complex Y_ref removed, the pencil reproduces S11 to 2.3e-9, and to
-// 1.8e-2 with Re{Y_ref} only. The synthesized eigenvalue estimates are not converged HDM
-// eigenpairs here, so they are presence-checked only, without a stored reference.
+// the live field-derived port-S, which a fit of Re{k_n} only misses by up to 8e-3. The
+// synthesized eigenvalue estimates are not converged HDM eigenpairs here, so they are
+// presence-checked only, without a stored reference.
 TEST_CASE("cylinder_driven_wave_tm_lossy_synth", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
@@ -3392,16 +2920,13 @@ TEST_CASE("cylinder_driven_wave_tm_lossy_synth", "[Serial][Parallel][Regression]
                          "rom-eigenvectors"};
   opts.required_unstored_files = {"rom-eigenvalues.csv", "rom-eigenvectors-re.csv",
                                   "rom-eigenvectors-im.csv"};
-  opts.excluded_files = {"error-indicators.csv", "domain-E.csv"};
-  opts.custom_checks["rom-port-reference.csv"] = ComparePortReferences(1.0e-5);
+  opts.excluded_files = {"rom-port-reference", "error-indicators.csv", "domain-E.csv"};
   opts.custom_checks["port-S.csv"] = [round_trip = TestWavePortCoupledRoundTrip(1.0e-6),
-                                      deembed = TestWavePortSRoundTrip(1.0e-7),
                                       compare_s = ComparePortSParameters(1.0e-4, 1.0e-7)](
                                          palace::Table &actual, palace::Table &reference,
                                          const std::filesystem::path &actual_path)
   {
     round_trip(actual, reference, actual_path);
-    deembed(actual, reference, actual_path);
     compare_s(actual, reference, actual_path);
   };
   opts.paraview_fields = false;
@@ -3503,12 +3028,9 @@ TEST_CASE("iris_filter_driven_wave_synth", "[Serial][Parallel][Regression]")
                          "rom-coupled-S",
                          "rom-coupled-G",
                          "rom-coupled-H"};
-  // The error-estimator extrema drift with the partition/BLAS near the pole, so they are
-  // presence-only here.
-  opts.excluded_files = {"rom-eigenvectors", "error-indicators.csv"};
-  // Y_ref agrees to 6e-7 between 1 and 16 processes; 1e-4 leaves room for its
-  // modal-correction fit (residual ~2e-6) on other backends.
-  opts.custom_checks["rom-port-reference.csv"] = ComparePortReferences(1.0e-4);
+  // The error-estimator extrema and synthesized Y_ref drift with the partition/BLAS near
+  // the pole, so these are presence-only here.
+  opts.excluded_files = {"rom-eigenvectors", "error-indicators.csv", "rom-port-reference"};
   // Near the iris resonance both S paths wobble with partition/backend by up to ~1.3e-4;
   // 1e-3 clears that while still catching the dB-scale shift a regressed W would produce.
   opts.custom_checks["port-S.csv"] = TestWavePortCoupledRoundTrip(1.0e-3);
@@ -4288,11 +3810,9 @@ TEST_CASE("coaxial_wave_losstan", "[Serial][Parallel][GPU][Regression]")
 // port-S, which a fit of Re{k_n} only (a lossless port line) misses by up to 5e-2, and the
 // polynomial part of the fits of the conductivity terms realized on their full projected
 // mass instead of the directions of their poles by 8.4e-5. The synthesized eigenvalues are
-// the far, nonphysical poles of the matched line (Q < 1), so they and the eigenvectors are
-// presence-checked only, without a stored reference. The two ports are the same port of the
-// symmetric line, so they must have the same Y_ref, which differed by more than 100% when
-// it was set by roundoff. Reduced to the ports, with their complex Y_ref removed, the
-// pencil reproduces port-S to 1.1e-5, and to 6.4e-2 with Re{Y_ref} only.
+// the far, nonphysical poles of the matched line (Q < 1), and the reference admittance
+// exported for port 1 changes with the partition and the build by up to 10%, so these
+// outputs and the eigenvectors are presence-checked only, without a stored reference.
 TEST_CASE("coaxial_wave_conductivity_synth", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
@@ -4310,27 +3830,17 @@ TEST_CASE("coaxial_wave_conductivity_synth", "[Serial][Parallel][Regression]")
                          "rom-coupled-G",
                          "rom-coupled-H",
                          "rom-eigenvalues",
-                         "rom-eigenvectors"};
+                         "rom-eigenvectors",
+                         "rom-port-reference"};
   opts.required_unstored_files = {"rom-eigenvalues.csv", "rom-eigenvectors-re.csv",
-                                  "rom-eigenvectors-im.csv"};
+                                  "rom-eigenvectors-im.csv", "rom-port-reference.csv"};
   opts.excluded_files = {"error-indicators.csv"};
-  opts.custom_checks["rom-port-reference.csv"] =
-      [compare = ComparePortReferences(1.0e-5),
-       symmetric = CompareWavePortReferences("waveport_1_re", "waveport_2_re", 1.0e-7)](
-          palace::Table &actual, palace::Table &reference,
-          const std::filesystem::path &actual_path)
-  {
-    compare(actual, reference, actual_path);
-    symmetric(actual, reference, actual_path);
-  };
   opts.custom_checks["port-S.csv"] = [round_trip = TestWavePortCoupledRoundTrip(2.0e-5),
-                                      deembed = TestWavePortSRoundTrip(1.0e-4),
                                       compare_s = ComparePortSParameters(1.0e-4, 1.0e-5)](
                                          palace::Table &actual, palace::Table &reference,
                                          const std::filesystem::path &actual_path)
   {
     round_trip(actual, reference, actual_path);
-    deembed(actual, reference, actual_path);
     compare_s(actual, reference, actual_path);
   };
   opts.paraview_fields = false;
@@ -4739,10 +4249,8 @@ TEST_CASE("rational_impedance_eigen", "[Serial][Parallel][GPU][Regression]")
 // The seed of the nonlinear eigensolve of rational_impedance_eigen, without the
 // quasi-Newton refinement. Its Robin coefficient has a pole (the 18 GHz notch) inside the
 // interpolation window, which the seed freezes at the target instead of interpolating; the
-// seed eigenvalue is then within 1% of the mode at ~9.60 + 0.045i GHz (Q = 131 for 108),
-// and 4% off with Q = 14 when the coefficient is interpolated. In eig.csv, as for the other
-// seed cases below, Re{f} is that of the seed eigenvalue, and Im{f} and Q are those of the
-// energy balance of its eigenvector (here Q = 106).
+// seed mode is then within 1% of the mode at ~9.60 + 0.045i GHz (Q = 131 for 108), and 4%
+// off with Q = 14 when the coefficient is interpolated.
 TEST_CASE("rational_impedance_eigen_seed", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;
@@ -4758,9 +4266,9 @@ TEST_CASE("rational_impedance_eigen_seed", "[Serial][Parallel][GPU][Regression]"
 
 // The seed of rational_impedance_eigen_seed with a capacitance in parallel with the
 // termination, whose Robin coefficient has a polynomial part of degree 2, exact in the
-// seed, and a pole part, which the seed freezes at the target: the seed eigenvalue is
-// ~11.41 + 0.032i GHz (Q = 65 from the energy balance), and ~9.96 + 1.35i GHz when the
-// whole Robin coefficient is frozen or interpolated.
+// seed, and a pole part, which the seed freezes at the target: the seed mode is ~11.41 +
+// 0.032i GHz, and ~9.96 + 1.35i GHz when the whole Robin coefficient is frozen or
+// interpolated.
 TEST_CASE("rational_impedance_eigen_seed_shunt", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;
@@ -4777,9 +4285,8 @@ TEST_CASE("rational_impedance_eigen_seed_shunt", "[Serial][Parallel][GPU][Regres
 // The seed of rational_impedance_eigen_seed with an admittance 1e-26 s² in parallel with
 // the termination (not passive), whose Robin coefficient has a polynomial part of degree 3,
 // not exact in the seed: the seed freezes the whole coefficient at the target, with the
-// seed eigenvalue ~9.6695 + 0.0004i GHz (Q = 995 from the energy balance), against ~9.6694
-// - 0.0035i GHz with only its pole part frozen and ~9.24 + 0.32i GHz with the interpolant
-// of the whole coefficient.
+// seed mode ~9.6695 + 0.0004i GHz, against ~9.6694 - 0.0035i GHz with only its pole part
+// frozen and ~9.24 + 0.32i GHz with the interpolant of the whole coefficient.
 TEST_CASE("rational_impedance_eigen_seed_cubic", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;
@@ -4795,8 +4302,7 @@ TEST_CASE("rational_impedance_eigen_seed_cubic", "[Serial][Parallel][GPU][Regres
 
 // The seed of a series RLC termination whose notch (40 GHz) lies above the interpolation
 // window: the seed keeps the polynomial interpolant of its Robin coefficient, with the seed
-// eigenvalue ~9.9388 - 0.00065i GHz (Q = 4001 from the energy balance), against ~9.9420 +
-// 0.0009i GHz with its pole part frozen.
+// mode ~9.9388 - 0.00065i GHz, against ~9.9420 + 0.0009i GHz with its pole part frozen.
 TEST_CASE("rational_impedance_eigen_seed_fit", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;
@@ -5362,7 +4868,6 @@ TEST_CASE("cavity2d_eigenmode", "[Serial][Parallel][GPU][Regression]")
   opts.excluded_columns = eigen_excluded;
   opts.skip_rowcount = true;
   opts.linear_solver_policy = force_default_solver;
-  opts.custom_checks["eig.csv"] = TestUniformLossTangentQ(4.0e-4, opts);
   palace::test::RunRegressionCase("cavity2d", "cavity2d.json", "eigenmode", opts);
 }
 

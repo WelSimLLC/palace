@@ -5,6 +5,7 @@
 #define PALACE_UTILS_TABLECSV_HPP
 
 #include <cstddef>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <optional>
@@ -176,6 +177,14 @@ public:
 
   TableWithCSVFile() = default;
   explicit TableWithCSVFile(std::string csv_file_fullpath, bool load_existing_file = false);
+
+  // MSVC's std::filesystem::path has no implicit conversion to std::string, so
+  // callers passing "dir / file" paths need an explicit overload.
+  explicit TableWithCSVFile(const std::filesystem::path &csv_file_fullpath,
+    bool load_existing_file = false)
+    : TableWithCSVFile(csv_file_fullpath.string(), load_existing_file)
+  {
+  }
 
   std::string_view get_csv_filepath() const { return {csv_file_fullpath_}; }
 

@@ -348,6 +348,24 @@ TEST_CASE("Schema Validation - Sub-schema by Key", "[schema][Serial]")
     CHECK(!err.empty());
   }
 
+  SECTION("Valid Terminal with optional Voltage")
+  {
+    for (const json &voltage : {json(9.0), json(-9.0), json(1)})
+    {
+      CAPTURE(voltage);
+      json terminal = {{"Index", 1}, {"Attributes", {13}}, {"Voltage", voltage}};
+      std::string err = ValidateConfig(terminal, "Terminal");
+      INFO("Error: " << err);
+      CHECK(err.empty());
+    }
+  }
+
+  SECTION("Invalid Terminal - non-numeric Voltage")
+  {
+    json terminal = {{"Index", 1}, {"Attributes", {13}}, {"Voltage", "9.0"}};
+    CHECK(!ValidateConfig(terminal, "Terminal").empty());
+  }
+
   SECTION("RationalImpedance polynomials require a nonzero coefficient")
   {
     json impedance = {

@@ -715,6 +715,10 @@ if(PALACE_WITH_PARMETIS)
   target_compile_definitions(${LIB_TARGET_NAME} PUBLIC PALACE_WITH_PARMETIS)
 endif()
 target_link_libraries(${LIB_TARGET_NAME} PUBLIC METIS::METIS)
+if(WIN32)
+  # GetProcessMemoryInfo used by utils/memoryreporting.cpp lives in Psapi.
+  target_link_libraries(${LIB_TARGET_NAME} PUBLIC psapi)
+endif()
 
 # Link SUNDIALS
 if(PALACE_WITH_SUNDIALS)

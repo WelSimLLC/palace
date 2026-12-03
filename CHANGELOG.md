@@ -51,27 +51,19 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`farfield-rcs.csv`, `rcs-monostatic.csv`). See the new example
     `examples/rcs_coated_sphere`. SchemaVer 6-5-0
     [PR 1212](https://github.com/awslabs/palace/pull/1212).
+  - Added `config["Boundaries"]["Terminal"][i]["Voltage"]` to prescribe the voltage of an
+    electrostatic terminal (1 V by default), instead of the unit voltage excitation. Like
+    the ground boundary condition it imposes the electric potential on the terminal, so the
+    voltage scales the computed field and the linear system right-hand side, while the
+    capacitance matrices are normalized by the excitation voltages and are unchanged.
+    `terminal-V.csv` reports the excitation voltage of each terminal. SchemaVer 6-6-0.
 
 #### Interface Changes
 
-  - `Im{f}` and `Q` in `eig.csv` are computed from the energy balance of the eigenvectors
-    instead of the eigenvalues, whose error is amplified by up to 2Q in the quality factor.
-    A warning is printed when an eigenvalue differs from the energy balance by more than 10
-    times `Solver.Eigenmode.Tol`. [PR 1320](https://github.com/awslabs/palace/pull/1320).
   - Eigenmode simulations now postprocess the converged modes, with a warning, when fewer than
     `Solver.Eigenmode.N` modes converge within `Solver.Eigenmode.MaxIts` iterations,
     instead of aborting without output.
     [PR 1048](https://github.com/awslabs/palace/pull/1048).
-  - For problems with damping, the SLEPc eigenvalue solver no longer searches for modes with
-    `|Q|` below `config["Solver"]["Eigenmode"]["MinQ"]` (new, default `0.54`), which could
-    stall the others. With adaptive mesh refinement, warm starts also follow two-cycle cold
-    solves and accept eigenpairs at their first restart only below `Tol / 10`, and solves
-    after one of over 10 cycles use 6 more basis vectors and `Tol / 10`. SchemaVer 6-6-0
-    [PR 1205](https://github.com/awslabs/palace/pull/1205).
-  - `"BoundaryMode"` simulations now stop when a boundary attribute is given more than one
-    boundary condition, as the other simulation types do, instead of adding the terms of
-    each. `"WavePortPEC"` still overrides the other boundary conditions of an attribute.
-    [PR 1298](https://github.com/awslabs/palace/pull/1298).
 
 #### Performance Improvements
 
@@ -90,11 +82,6 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     of each process is selected, and its context created, before `MPI_Init`, so that MPI
     libraries which set up the communication between the GPUs of a node in `MPI_Init`,
     like Open MPI 5, can do so. [PR 1260](https://github.com/awslabs/palace/pull/1260).
-  - When the real and imaginary parts of a complex-valued matrix have the same sparsity
-    pattern, the local rows for the sparse direct solvers in complex arithmetic add the two
-    parts in place, so each row sorts half as many entries. For a matrix with 749k unknowns
-    on one process, this step takes 1.6 s instead of 3.6 s.
-    [PR 1334](https://github.com/awslabs/palace/pull/1334).
 
 #### Bug Fixes
 
@@ -146,34 +133,6 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     conditions, nonsymmetric material tensors), whose transpose was taken equal to the
     operator itself: the transposes are now assembled from the transposed integrators.
     [PR 1212](https://github.com/awslabs/palace/pull/1212).
-  - Fixed the quasi-Newton refinement of the `"Hybrid"` nonlinear eigenvalue solver
-    returning unconverged eigenpairs when eigenvectors of distinct eigenvalues are linearly
-    dependent, and modes farther from the target than those of its other guesses: once
-    `"N"` modes are found, each guess left nearer the target is refined once, at some extra
-    cost, and all those found of a degenerate last mode are returned. An attempt which
-    stalls now ends early, `"MaxRestart"` also bounds the convergences of a guess below the
-    target, and a `"PreconditionerLag"` of `0` is taken as `1`. SchemaVer 6-6-1
-    [PR 1299](https://github.com/awslabs/palace/pull/1299).
-  - Fixed the reference admittance `Y_ref` of wave ports in `rom-port-reference.csv`, which
-    depended on round-off and on the basis: the ports of a symmetric line differed by up to
-    about 130%. It is now the admittance of the port's load at its terminal with the other
-    basis vectors held at zero, so that `|Y_ref| = 1/Z_0` at the center of the band; for
-    hybrid modes, it can be several times its value in version 0.19.0.
-    [PR 1217](https://github.com/awslabs/palace/pull/1217).
-  - `"BoundaryMode"` simulations and wave port modes apply the second-order absorbing
-    boundary condition (`"Absorbing"` with `"Order": 2`) on the edges of the cross-section,
-    and wave ports its term along these edges, which changes their results (in a guide with
-    absorbing sides, |S11| goes from −37 to −79 dB). Modes on non-passive edges warn.
-    [PR 1298](https://github.com/awslabs/palace/pull/1298).
-  - Fixed the boundary-mode `Sn` output for materials whose out-of-plane permeability
-    differs from the in-plane one: the in-plane magnetic field of the mode was computed with
-    the out-of-plane inverse permeability, so that `Sn` did not integrate to the mode power.
-    [PR 1298](https://github.com/awslabs/palace/pull/1298).
-  - Fixed the modes of `"BoundaryMode"` simulations and wave ports with an anisotropic
-    permeability, which changes their results: for μ = diag(μx, μy, μz), the mode with E
-    along y had the kₙ of μy instead of μx (TM01 of `cylinder_driven_wave_tm_aniso` goes
-    from 75.2 to 90.19 1/m, against 90.22). A μ tilted from the normal now warns.
-    [PR 1298](https://github.com/awslabs/palace/pull/1298).
 
 #### Documentation
 

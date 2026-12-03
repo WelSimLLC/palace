@@ -970,6 +970,12 @@ TerminalData::TerminalData(const json &terminal)
 {
   attributes = terminal.at("Attributes").get<std::vector<int>>();  // Required
   std::ranges::sort(attributes);
+  int index = terminal.at("Index").get<int>();  // Required
+  voltage = terminal.value("Voltage", voltage);
+  MFEM_VERIFY(voltage != 0.0 && std::isfinite(voltage),
+              fmt::format("\"Voltage\" on terminal index {:d} must be finite and nonzero; "
+                          "got {:.6e} (use \"Ground\" or \"PEC\" to ground a terminal)",
+                          index, voltage));
 }
 
 PeriodicBoundaryData::PeriodicBoundaryData(const json &periodic)
@@ -1969,7 +1975,6 @@ EigenSolverData::EigenSolverData(const json &eigenmode)
   scale = eigenmode.value("Scaling", scale);
   init_v0 = eigenmode.value("StartVector", init_v0);
   init_v0_const = eigenmode.value("StartVectorConstant", init_v0_const);
-  min_q = eigenmode.value("MinQ", min_q);
   mass_orthog = eigenmode.value("MassOrthogonal", mass_orthog);
   nonlinear_type = eigenmode.value("NonlinearType", nonlinear_type);
   refine_nonlinear = eigenmode.value("RefineNonlinear", refine_nonlinear);
@@ -2461,6 +2466,11 @@ void Nondimensionalize(const Units &units, LumpedPortData &data)
   data.Rs /= units.GetScaleFactor<Units::ValueType::IMPEDANCE>();
   data.Ls /= units.GetScaleFactor<Units::ValueType::INDUCTANCE>();
   data.Cs /= units.GetScaleFactor<Units::ValueType::CAPACITANCE>();
+}
+
+void Nondimensionalize(const Units &units, TerminalData &data)
+{
+  data.voltage /= units.GetScaleFactor<Units::ValueType::VOLTAGE>();
 }
 
 void Nondimensionalize(const Units &units, PeriodicBoundaryData &data)

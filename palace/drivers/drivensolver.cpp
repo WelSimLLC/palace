@@ -293,7 +293,7 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
       if (omega_i == omega_start)
       {
         // Switch ParaView subfolders once per excitation, after the first solve.
-        post_op.InitializeParaviewDataCollection(excitation_idx);
+        post_op.InitializeParaviewDataCollectionForExcitation(excitation_idx);
       }
       if (plane_wave_op.GetTotalAndScatteredField(excitation_idx, omega,
                                                   space_op.GetNDSpace(), E, E_t, E_s))
@@ -573,7 +573,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     auto memory = std::distance(max_errors.rbegin(),
                                 std::find_if(max_errors.rbegin(), max_errors.rend(),
                                              [=](auto x) { return x > offline_tol; }));
-    memory = std::max(0L, memory);  // Ensure memory >= 0 as it should be.
+    memory = std::max<std::ptrdiff_t>(0, memory);  // Ensure memory >= 0 as it should be.
 
     // Greedy procedure for basis construction (offline phase). Basis is initialized with
     // solutions at frequency sweep endpoints and explicit sample frequencies.
@@ -727,7 +727,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     {
       // Switch ParaView subfolders once per excitation. Delay visualization setup until
       // the first online solution is ready.
-      post_op.InitializeParaviewDataCollection(excitation_idx);
+      post_op.InitializeParaviewDataCollectionForExcitation(excitation_idx);
     }
 
     if (reduced)

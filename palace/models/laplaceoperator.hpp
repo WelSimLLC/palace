@@ -37,6 +37,15 @@ enum class ProblemType : char;
 //
 class LaplaceOperator
 {
+public:
+  // A voltage source: the boundary attributes of one terminal, and the voltage prescribed
+  // on them for the terminal's own electrostatic solve.
+  struct SourceData
+  {
+    mfem::Array<int> attributes;
+    double voltage;
+  };
+
 private:
   // Helper variable for log file printing.
   bool print_hdr;
@@ -58,14 +67,14 @@ private:
   // Operator for domain material properties.
   MaterialOperator mat_op;
 
-  // Boundary attributes for each terminal index.
-  std::map<int, mfem::Array<int>> source_attr_lists;
+  // Boundary attributes and prescribed voltage for each terminal index.
+  std::map<int, SourceData> sources;
 
   mfem::Array<int>
   SetUpBoundaryProperties(const config::PecBoundaryData &pec,
                           const std::map<int, config::TerminalData> &terminal,
                           const mfem::ParMesh &mesh);
-  std::map<int, mfem::Array<int>>
+  static std::map<int, SourceData>
   ConstructSources(const std::map<int, config::TerminalData> &terminal);
 
 public:
@@ -77,8 +86,19 @@ public:
   // Return material operator for postprocessing.
   const MaterialOperator &GetMaterialOp() const { return mat_op; }
 
-  // Access source attribute lists.
-  const auto &GetSources() const { return source_attr_lists; }
+  // Access the voltage sources (terminal index to attributes and prescribed voltage).
+  const auto &GetSources() const { return sources; }
+
+  // Return the voltage prescribed on each terminal index, for postprocessing.
+  std::map<int, double> GetSourceVoltages() const
+  {
+    std::map<int, double> voltages;
+    for (const auto &[idx, data] : sources)
+    {
+      voltages.emplace(idx, data.voltage);
+    }
+    return voltages;
+  }
 
   // Return the parallel finite element space objects.
   auto &GetH1Spaces() { return h1_fespaces; }

@@ -11,14 +11,6 @@
 #include "linalg/vector.hpp"
 #include "utils/configfile.hpp"
 
-namespace mfem
-{
-
-template <typename T>
-class Array;
-
-}  // namespace mfem
-
 namespace palace
 {
 
@@ -34,7 +26,7 @@ class ElectrostaticSolver : public BaseSolver
 {
 private:
   void PostprocessTerminals(PostOperator<ProblemType::ELECTROSTATIC> &post_op,
-                            const std::map<int, mfem::Array<int>> &terminal_sources,
+                            const std::map<int, double> &terminal_voltages,
                             const std::vector<Vector> &V) const;
 
   std::pair<ErrorIndicator, long long int>

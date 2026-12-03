@@ -1019,7 +1019,14 @@ namespace
 
 int CeedInternalCallocArray(size_t n, size_t unit, void *p)
 {
+#if defined(_WIN32)
+  // Must match libCEED's patched CeedCallocArray() (Windows): rows/cols arrays are allocated by
+  // libCEED with _aligned_malloc() and freed here, so this wrapper must use the _aligned_* family.
+  *(void **)p = _aligned_malloc(n * unit, 64);
+  if (*(void **)p) std::memset(*(void **)p, 0, n * unit);
+#else
   *(void **)p = calloc(n, unit);
+#endif
   MFEM_ASSERT(!n || !unit || *(void **)p,
               "calloc failed to allocate " << n << " members of size " << unit << "!");
   return 0;
@@ -1027,7 +1034,11 @@ int CeedInternalCallocArray(size_t n, size_t unit, void *p)
 
 int CeedInternalFree(void *p)
 {
+#if defined(_WIN32)
+  _aligned_free(*(void **)p);
+#else
   free(*(void **)p);
+#endif
   *(void **)p = nullptr;
   return 0;
 }
